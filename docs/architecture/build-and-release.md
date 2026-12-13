@@ -55,31 +55,38 @@ That is also why `harness/dependency-policy.json` referenced by the `AGENTS.md` 
 ### `verify.yml` — the pull-request gate
 
 Runs on `push: [main]`, every pull request, and `workflow_dispatch`; Linux runner, JDK 17,
-`timeout-minutes: 20` on `main` today.
+`timeout-minutes: 30`.
 
 ```
-sdkmanager  platforms;android-<compileSdk>       (falls back to platforms;android-<n>.0)
+sdkmanager  platforms;android-<compileSdk>       (bare name first, then platforms;android-<n>.0)
 ./gradlew verifyWeftPlugins verifyWeftDependencies verifyWeftAgents
 ./gradlew :androidApp:compileDebugKotlin testAndroidHostTest
+./gradlew :androidApp:assembleRelease
+ls androidApp/build/outputs/apk/release/ && test -f <first .apk>
 ```
 
-A prepared follow-up in `pickle-wiki` `drafts/grr-auto-release-apk-workflow.patch` changes three
-things, none of which is on `main` yet:
+Three of these lines exist because of what went wrong before `a93a95c`:
 
-- the SDK step above (the first `main` run, `49107332993`, died in 15 s on `platforms;android-37`);
-- adds `./gradlew :androidApp:assembleRelease` and an APK-exists check, because R8 only runs in the
-  release variant and a tag is the worst place to discover a minification regression;
-- raises the timeout to 30 minutes for that extra build.
+- **The SDK step tries the bare package first and falls back to the minor-versioned one.** SDK 37 is
+  published as `platforms;android-37.0`; a bare `platforms;android-37` does not exist, so main's
+  first two runs (`49107332993`, `49118186029`) each died in 15 s before any gate ran.
+- **The release variant is built on every pull request.** R8 only runs there
+  (`isMinifyEnabled`/`isShrinkResources` in `androidApp/build.gradle.kts`), with an empty
+  `proguard-rules.pro` and reflective Koin/serialization/Ktorfit code — a tag is the worst place to
+  discover a minification regression.
+- **The timeout is 30 minutes** to pay for that extra build.
 
-The `.github/workflows/` push is refused for the automation token that opened this repository
-(`refusing to allow a GitHub App to create or update workflow … without workflows permission`), so
-the patch has to land through a credential that carries the `workflows` permission.
+The `.github/workflows/` write was refused for the automation token that opened the repository
+(`refusing to allow a GitHub App to create or update workflow … without workflows permission`, also
+for the Git Data API), so the two files landed as `a93a95c` through the repository owner's own
+browser session, not through an app token. A future workflow edit has the same constraint.
 
-### `release-apk.yml` — the tag build (prepared, same patch)
+### `release-apk.yml` — the tag build
 
-Design, once it is on `main`:
+Landed in the same commit (`a93a95c`); nothing in this section is aspirational.
 
-- **Trigger:** a `v*` tag, or `workflow_dispatch` with a tag name.
+- **Trigger:** a `v*` tag, or `workflow_dispatch` with a tag name. `permissions: contents: write`;
+  a run for the same ref is never cancelled half-way because it publishes assets.
 - **Guards before building:** the tag must be `v<major>.<minor>.<patch>` and equal `versionName`;
   `versionCode` must be greater than the previous `v*` tag's. Both are checked by `sed` on
   `androidApp/build.gradle.kts`, so a release is one commit that bumps the two numbers and one tag on
@@ -103,27 +110,30 @@ upload.
 
 | Check | Result | When |
 | --- | --- | --- |
-| `verifyWeftPlugins verifyWeftDependencies verifyWeftAgents` | not run by this documentation change; the gates are expected to pass because no source or build file changed | — |
-| `:androidApp:compileDebugKotlin`, `testAndroidHostTest` | the v0.2.0 APK was built by hand from this tree (13.9 MB), so the code compiled; the host tests (`ProtocolTest`, `TarTest`, `ConsoleTest`, `GraphTest`) live in the repository | commit `47328e4` |
-| `gh run list` on `main` | run `49107332993` failed at SDK install (15 s), before any gate ran | 2026-12-13 12:05Z |
-| Release `v0.2.0` | published, one APK, sha-matched | 2026-12-13 12:07Z |
+| `Verify` on `a93a95c` (run `49118407682`) | **success**, 13:57:38Z → 14:03:43Z (~6 min): SDK 37.0 install, the three Weft gates, `compileDebugKotlin` + `testAndroidHostTest`, `assembleRelease`, and the APK-existence check all green | 2026-12-13 |
+| `Verify` on `47328e4`, `802c88e` | failure, 15 s each, at `Install the Android SDK platform` (`platforms;android-37` not found) | 2026-12-13 |
+| `assembleRelease` (R8 + resource shrinking) | passed for the first time in the `a93a95c` run — the minified APK builds | 2026-12-13 |
+| `docs/` tree (16 files) | passed the same `verifyWeftAgents` gate in that run; no doc is read at build time | 2026-12-13 |
+| Release `v0.2.0` | published by hand, one APK, sha `07eecce3…`; not built by `release-apk.yml` (the workflow did not exist yet) | 2026-12-13 |
 
-Documentation changes do not require a Gradle build; nothing above may be quoted as "CI is green"
-until a run on `main` after the workflow patch actually completes.
+`release-apk.yml` itself is unexercised: no `v*` tag has been pushed since it landed. Its first real
+run is the next release, and its tag/`versionName` guard means the release commit must bump
+`versionName` and `versionCode` before the tag.
 
 ## Local commands
 
 ```bash
-# what a contributor can run (Gradle is not run by the doc change itself)
+# what a contributor runs before pushing
 ./gradlew verifyWeftPlugins verifyWeftDependencies verifyWeftAgents
 ./gradlew :androidApp:compileDebugKotlin testAndroidHostTest
-./gradlew :androidApp:assembleDebug          # androidApp/build/outputs/apk/debug/androidApp-debug.apk
+./gradlew :androidApp:assembleRelease     # the R8 variant CI now builds too
+./gradlew :androidApp:assembleDebug       # androidApp/build/outputs/apk/debug/androidApp-debug.apk
 
-# Web releases only, and only when the Web target exists
+# Web target only, and only when that target exists
 python3 scripts/verify_compose_resources.py
 ```
 
 `scripts/verify_compose_resources.py` is the one script in the repository. It guards the Compose
-Resources version against the Compose runtime (the Web blank-page bug in Compose 1.10 / Kotlin 2.5.0);
+Resources version against the Compose runtime (the blank-page bug on Compose 1.10 / Kotlin 2.5.0);
 since this app has no Web target it is inert, but it is kept in step with the catalog so adding one
 later does not reintroduce the bug.

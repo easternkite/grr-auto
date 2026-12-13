@@ -20,6 +20,7 @@ ios_implementation: not-selected
 toolchain_status: Android local validation only
 ci_workflow: .github/workflows/verify.yml
 ci_compile: :androidApp:compileDebugKotlin
+ci_release: .github/workflows/release-apk.yml
 
 ## Targets
 

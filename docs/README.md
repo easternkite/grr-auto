@@ -62,6 +62,7 @@ Kotlin.
 ```bash
 ./gradlew verifyWeftPlugins verifyWeftDependencies verifyWeftAgents   # architecture gates
 ./gradlew :androidApp:compileDebugKotlin testAndroidHostTest           # compiles the described code
+./gradlew :androidApp:assembleRelease                                 # the variant CI also builds (R8)
 npx --yes @google/design.md lint DESIGN.md                             # the visual contract, when Node is available
 ```
 
