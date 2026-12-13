@@ -1,0 +1,229 @@
+# Release APK for grr-auto — one tag, the release variant, and something installable.
+#
+#   v* tag push (or workflow_dispatch with a tag)  →
+#     grr-auto-<tag>-release.apk            signed, when the keystore secrets exist
+#     grr-auto-<tag>-release-unsigned.apk   otherwise (cannot be installed as-is)
+#     grr-auto-<tag>-debug.apk              always, for sideloading
+#
+# Why a debug APK ships as well: `androidApp/build.gradle.kts` declares no signingConfig, so
+# `assembleRelease` writes `androidApp-release-unsigned.apk`, which Android refuses to install. The
+# v0.2.0 release was built by hand and signed with a local test key (GRR-Auto-0.2.0-test.apk,
+# 13,925,028 B, sha256 07eecce3…). This workflow keeps a sideloadable artifact on every tag instead
+# of ending with a file nobody can use.
+#
+# Signing is opt-in through repository secrets, never a keystore in the repository:
+#   ANDROID_KEYSTORE_BASE64    the .jks as single-line base64 (`base64 -w0 key.jks`)
+#   ANDROID_KEYSTORE_PASSWORD  store password
+#   ANDROID_KEY_ALIAS          key alias
+#   ANDROID_KEY_PASSWORD       key password
+# With none of them set the run still succeeds and the summary says the APK is unsigned, so a tag
+# never fails merely because signing has not been prepared yet.
+#
+# The Android SDK step is not the scaffold's, on purpose: SDK 37 is published with a minor version
+# (`platforms;android-37.0`, and 37.1/37.2 beside it) and there is no bare `platforms;android-37`.
+# The scaffolded `sdkmanager "platforms;android-$compile_sdk"` therefore exits 1, which is exactly
+# how the first run of `Verify` on main (49107332993, 2026-12-13) died after 15 s.
+#
+# Keep the compile step and the SDK step in step with `.github/workflows/verify.yml`: a tag cannot be
+# un-published as cheaply as a pull request can be re-run.
+
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and upload (e.g. v0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# A tag build publishes assets: a later run of the same ref must not cancel it halfway.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TAG_NAME: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout the tagged tree
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          # The version guard reads the previous release tag out of history.
+          fetch-depth: 0
+
+      - name: Check that the tag and the app version agree
+        id: version
+        run: |
+          set -euo pipefail
+          case "$TAG_NAME" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::tag '$TAG_NAME' is not v<major>.<minor>.<patch>"; exit 1 ;;
+          esac
+          gradle_file="androidApp/build.gradle.kts"
+          version_name="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' "$gradle_file" | tail -n 1)"
+          version_code="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*$/\1/p' "$gradle_file" | tail -n 1)"
+          if [ -z "$version_name" ] || [ -z "$version_code" ]; then
+            echo "::error file=$gradle_file::could not read versionName/versionCode"; exit 1
+          fi
+          expected="${TAG_NAME#v}"
+          echo "name=${version_name}" >> "$GITHUB_OUTPUT"
+          echo "code=${version_code}" >> "$GITHUB_OUTPUT"
+          if [ "$version_name" != "$expected" ]; then
+            echo "::error file=$gradle_file::tag $TAG_NAME does not match versionName $version_name — bump versionName in the commit the tag points at, then move the tag"
+            exit 1
+          fi
+          echo "tag $TAG_NAME matches versionName $version_name, versionCode $version_code"
+
+      - name: Check that versionCode moved forward
+        run: |
+          set -euo pipefail
+          previous="$(git describe --tags --abbrev=0 --match 'v*' "${TAG_NAME}^" 2>/dev/null || true)"
+          if [ -z "$previous" ]; then
+            echo "first v* tag in this history: no versionCode to compare against"
+            exit 0
+          fi
+          previous_code="$(git show "${previous}:androidApp/build.gradle.kts" \
+            | sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*$/\1/p' | tail -n 1)"
+          echo "previous tag $previous has versionCode ${previous_code:-unknown}"
+          if [ -n "$previous_code" ] && [ "${{ steps.version.outputs.code }}" -le "$previous_code" ]; then
+            echo "::error::versionCode ${{ steps.version.outputs.code }} must be greater than $previous_code from $previous, or the APK will not install over it"
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install the Android SDK platform the build declares
+        run: |
+          set -euo pipefail
+          compile_sdk="$(sed -n 's/^android\.compileSdk=//p' gradle.properties | tail -n 1)"
+          compile_sdk="${compile_sdk:-36}"
+          # SDK 37+ has minor-versioned platforms (`platforms;android-37.0`); older SDKs have a bare
+          # one (`platforms;android-36`). Try the bare name first, fall back to the minor version.
+          if sdkmanager "platforms;android-${compile_sdk}" >/dev/null 2>&1; then
+            echo "installed platforms;android-${compile_sdk}"
+          else
+            sdkmanager "platforms;android-${compile_sdk}.0"
+            echo "installed platforms;android-${compile_sdk}.0 (minor-versioned platform)"
+          fi
+          echo "COMPILE_SDK=${compile_sdk}" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify the Weft architecture gates
+        run: ./gradlew verifyWeftPlugins verifyWeftDependencies verifyWeftAgents
+
+      - name: Build the release and debug variants, and run the host tests
+        run: ./gradlew :androidApp:assembleRelease :androidApp:assembleDebug testAndroidHostTest
+
+      - name: Collect the APKs under their release names
+        id: apk
+        run: |
+          set -euo pipefail
+          out="androidApp/build/outputs/apk"
+          release_apk="$(ls "$out"/release/*.apk 2>/dev/null | head -n 1 || true)"
+          debug_apk="$(ls "$out"/debug/*.apk 2>/dev/null | head -n 1 || true)"
+          for file in "$release_apk" "$debug_apk"; do
+            if [ -z "$file" ] || [ ! -f "$file" ]; then
+              echo "::error::expected an APK under $out and found none:"
+              ls -R "$out" || true
+              exit 1
+            fi
+          done
+          mkdir -p dist
+          release_unsigned="dist/grr-auto-${TAG_NAME}-release-unsigned.apk"
+          cp "$release_apk" "$release_unsigned"
+          cp "$debug_apk" "dist/grr-auto-${TAG_NAME}-debug.apk"
+          echo "release_unsigned=${release_unsigned}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the release APK when the keystore secrets are present
+        id: sign
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] \
+             || [ -z "${ANDROID_KEY_ALIAS:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo 'keystore secrets are not set: publishing the unsigned release APK' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          keystore="$RUNNER_TEMP/release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          "$build_tools/zipalign" -p -f 4 "${{ steps.apk.outputs.release_unsigned }}" "$RUNNER_TEMP/aligned.apk"
+          # apksigner reads the passwords from the environment, so they never reach the command line.
+          "$build_tools/apksigner" sign \
+            --ks "$keystore" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "dist/grr-auto-${TAG_NAME}-release.apk" \
+            "$RUNNER_TEMP/aligned.apk"
+          "$build_tools/apksigner" verify --print-certs "dist/grr-auto-${TAG_NAME}-release.apk" | head -n 5
+          rm -f "$keystore"
+          # apksigner also writes a `.idsig` sidecar for incremental installs; it is not a release asset.
+          rm -f dist/*.idsig
+          # One release APK per run: the unsigned copy is a build input, not an asset.
+          rm -f "${{ steps.apk.outputs.release_unsigned }}"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record the assets and their checksums
+        run: |
+          set -euo pipefail
+          {
+            echo "### GRR Auto $TAG_NAME"
+            echo ""
+            echo "- versionName ${{ steps.version.outputs.name }}, versionCode ${{ steps.version.outputs.code }}"
+            echo "- compileSdk $COMPILE_SDK, JDK 17, runner ${{ runner.os }}"
+            echo "- release APK signed: ${{ steps.sign.outputs.signed }} (keystore secrets: ANDROID_KEYSTORE_BASE64 et al.)"
+            echo ""
+            echo '```'
+            sha256sum dist/*.apk
+            ls -l dist/*.apk
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          sha256sum dist/*.apk
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          notes="docs/releases/${TAG_NAME}.md"
+          # Word splitting is meant here: every APK in dist/ becomes an argument.
+          # shellcheck disable=SC2086
+          assets="$(ls dist/*.apk)"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            if [ -f "$notes" ]; then
+              title="$(head -n 1 "$notes" | sed 's/^# *//')"
+              gh release edit "$TAG_NAME" --title "$title" --notes-file "$notes"
+            fi
+            # clobber lets a re-run replace the assets of a release that already exists (v0.2.0 was
+            # created by hand before this workflow existed).
+            gh release upload "$TAG_NAME" $assets --clobber
+          elif [ -f "$notes" ]; then
+            title="$(head -n 1 "$notes" | sed 's/^# *//')"
+            gh release create "$TAG_NAME" $assets --title "$title" --notes-file "$notes"
+          else
+            gh release create "$TAG_NAME" $assets --title "$TAG_NAME" --generate-notes
+          fi
