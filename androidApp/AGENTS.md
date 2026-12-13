@@ -10,6 +10,8 @@ Android application entry, Activity, manifest, variants, and signing; depends on
 
 Public API and implementation: MainActivity.kt starts the app and supplies native Wi-Fi and masked password actions.
 
+Platform edges: [network-binding.md](../docs/architecture/network-binding.md) explains the `ConnectivityManager` network choice and the two `DeviceActions` behaviours (open Wi-Fi settings, masked password dialog).
+
 ## Dependencies
 
 - Depends on: the shared UI module (CMP profiles) and the `feature/<capability>` modules.

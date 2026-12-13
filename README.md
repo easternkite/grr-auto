@@ -17,6 +17,14 @@ board network. Firmware HTTP is unencrypted. No saved Wi-Fi password is displaye
 is decorative. The map preview simulates speed and time. Real values depend on vehicle sensors.
 Only selected settings are editable. No BLE reader, trip storage or firmware flashing is included.
 
+## Documentation
+
+`docs/` keeps the context that outlives the code: the board contract, the `Console` state model, every
+screen and its failure states, the snapshot cache, and the release process. Start at
+[docs/README.md](docs/README.md). `WEFT.md` records the generated decisions and `DESIGN.md` the visual
+contract; a change to a request, a tab, a validation rule, or a workflow updates the matching file in
+`docs/` in the same commit.
+
 ## Build
 
 With JDK 17, Android SDK 37 and ANDROID_HOME configured, run

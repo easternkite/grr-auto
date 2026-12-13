@@ -10,6 +10,8 @@ First capability feature with contracts, use cases, and Kotlin app behavior orga
 
 Public API and implementation: HomeScreen.kt registers HomeNavEntry. Console.kt owns pending edits and device commands.
 
+Screens and state: [docs/screens/](../../docs/screens/README.md) describes every tab and its failure states; [app-state.md](../../docs/architecture/app-state.md) describes `Console`. A change to a tab updates both the screen file and the doc.
+
 ## Dependencies
 
 - Depends on: `core/<capability>` modules.

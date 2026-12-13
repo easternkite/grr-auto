@@ -10,6 +10,8 @@ Shared Compose root, client composition, and iOS framework target.
 
 Public API and implementation: App.kt renders App. DependencyInjection.kt starts the Koin graph and Navigation.kt hosts the features.
 
+Shape and gates: [docs/architecture/README.md](../docs/architecture/README.md) (module graph, request path) and [build-and-release.md](../docs/architecture/build-and-release.md) (convention plugins, CI).
+
 ## Dependencies
 
 - Depends on: `core/<capability>` and `feature/<capability>` modules.

@@ -10,6 +10,8 @@ Shared Kotlin network contracts using Ktor and Ktorfit, with platform HTTP adapt
 
 Public API and implementation: WeftNetworkClient.kt handles configuration and telemetry. Wifi.kt binds HTTP to the local Wi-Fi network.
 
+Contract and behaviour: [networking.md](../../docs/architecture/networking.md) (the client and its errors) and [aa-proxy-contract.md](../../docs/architecture/aa-proxy-contract.md) (what the board answers). Update both with any request change.
+
 ## Dependencies
 
 - Depends on: the platform and library baseline only; never on a feature module.

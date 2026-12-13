@@ -17,6 +17,8 @@ Client-only Compose Multiplatform app with device-local state; no Weft-operated 
 ## Entry points
 
 - WEFT.md records the selected architecture decisions and the build work still open.
+- [docs/README.md](docs/README.md) is the behaviour index: architecture, screens, projection, releases. Read the file that owns a change before making it, and update it in the same commit.
+- DESIGN.md at the app root is the visual contract (colour roles, type roles, spacing, shapes, components, guardrails).
 - Each module's own `AGENTS.md` names the files to read first there.
 
 ## Dependencies
@@ -28,6 +30,7 @@ Client-only Compose Multiplatform app with device-local state; no Weft-operated 
 
 - Keep every module landmark present and current; `verifyWeftAgents` fails a build whose module document is missing or a placeholder.
 - Keep the required Weft stack and the direct-dependency allowlist in every module.
+- A change to a request, a tab, a validation rule, or a workflow updates the matching file under `docs/` in the same commit; `docs/README.md` names the owner of each subject.
 
 ## Verification
 

@@ -34,6 +34,27 @@ gradle/wrapper/gradle-wrapper.properties record the resolved build choices. Andr
 target 36, minimum 26, JDK 17. No Apple target or external authentication. Only the board
 stores configuration. App drafts and logs live in memory for the current screen session.
 
+The architecture and screen specifications were written into `docs/` on 2026-12-13 from the shipped
+code and the aa-proxy-rs `v1.3.0` source, and `DESIGN.md` was brought to the canonical section order
+in the same change. Neither file changes runtime behaviour.
+
+## Documentation
+
+`docs/` is the durable context for work after generation: `WEFT.md` records decisions, `DESIGN.md`
+records the visual contract, and `docs/` records behaviour. Read the file a change touches before
+editing it, and update it in the same commit.
+
+- `docs/README.md` — index, the three layers, maintenance rules, verification.
+- `docs/architecture/README.md` — system shape, module graph, one request end to end.
+- `docs/architecture/app-state.md` — `Console`: draft, `edits`/`dirty`, validation, actions, failures.
+- `docs/architecture/networking.md` — `WeftNetworkClient`: version gate, every request, log tail.
+- `docs/architecture/aa-proxy-contract.md` — the aa-proxy-rs v1.3.0 HTTP surface and its quirks.
+- `docs/architecture/network-binding.md` — Wi-Fi `Network.socketFactory` binding and detection rules.
+- `docs/architecture/build-and-release.md` — toolchain, convention plugins, CI, signing.
+- `docs/screens/` — connect state, 기기 / 화면 / 오버레이 / 로그 tabs, shared chrome and dialog.
+- `docs/projection.md` — snapshot pipeline: service ID, ETag/304 reuse, frame age, refresh policy.
+- `docs/releases/<tag>.md` — release body consumed by `.github/workflows/release-apk.yml`.
+
 ## Modules
 
 - `build-logic`: Included Gradle build for versioned app convention plugins, Ktorfit/KSP, Koin Compiler Plugin, and shared build checks.
