@@ -14,6 +14,7 @@ class ProtocolTest {
         var config = """{"ssid":"TEST","channel":36,"overlay_enabled":true,"extra":42}"""
         var overlay = """{"enabled":true,"exists":false,"text_path":"/dev/shm/overlay.json","reconnect_required_for_enable_change":true,"overlay":{"text":"A"}}"""
         val writes = mutableListOf<String>()
+        var setTimeBody = ""
         server.createContext("/") { request ->
             val path = request.requestURI.path
             if (request.requestMethod != "GET") writes.add(request.requestMethod + " " + path)
@@ -27,6 +28,7 @@ class ProtocolTest {
                     if (request.requestMethod == "POST") config = request.requestBody.bufferedReader().readText()
                     config
                 }
+                "/set-time" -> { setTimeBody = request.requestBody.bufferedReader().readText(); "ok" }
                 else -> "ok"
             }.toByteArray()
             request.responseHeaders.add("Content-Type","application/json")
@@ -43,6 +45,7 @@ class ProtocolTest {
             assertEquals("/dev/shm/overlay.json", initial.overlayPath)
             assertEquals("1.3.0", client.ping().str("version"))
             assertTrue(client.syncTime())
+            assertTrue(Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:\d{2}|Z)$""").matches(setTimeBody), setTimeBody)
             client.applyOverlay(buildJsonObject { put("text","A") }, true)
             val diff = buildJsonObject { put("channel",44) }
             client.save(initial,diff,buildJsonObject { put("text","B") })
@@ -52,7 +55,7 @@ class ProtocolTest {
             assertEquals("B",after.overlay.str("text"))
             assertFailsWith<Changed> { client.save(initial,diff,null) }
             client.reboot()
-            assertEquals(listOf("POST /time","PUT /overlay","POST /config","PUT /overlay","POST /reboot"), writes)
+            assertEquals(listOf("POST /set-time","PUT /overlay","POST /config","PUT /overlay","POST /reboot"), writes)
         } finally { server.stop(0) }
     }
 

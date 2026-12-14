@@ -25,7 +25,7 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
     /** Real link state from polling, not just "a snapshot was loaded once". */
     var online by mutableStateOf(false)
     var pollFailures by mutableStateOf(0)
-    /** null = not tried, true = firmware accepted /time, false = no time endpoint. */
+    /** null = not tried, true = firmware accepted /set-time, false = sync failed. */
     var timeSynced by mutableStateOf<Boolean?>(null)
     var awaitingReboot by mutableStateOf(false)
     private var rememberedOverlay: JsonObject? = null

@@ -170,5 +170,8 @@ does not survive reboot). Loads retry transient failures (`DongleUnreachable`,
 `NoDongleWifi`, HTTP 5xx) with 0.5 s/1 s backoff; writes never auto-retry.
 Errors are typed — `NoDongleWifi`, `IncompatibleFirmware`, `DongleHttp`,
 `DongleUnreachable` — and `Console.describe` maps each to its own message.
-`syncTime()` posts the phone epoch to `/time` best-effort; v1.3.0 firmware has
-no such endpoint, so it reports unsupported until the firmware grows one.
+`syncTime()` posts the phone time as plain-text RFC3339 to `POST /set-time`
+best-effort (aa-proxy-rs v1.3.0 `src/web.rs`, `clock_settime`). Sync happens on
+connect; open the app before starting AA, because a session that already fell
+back to passthrough (1970 clock, MITM cert failure) stays passthrough until
+reconnect.

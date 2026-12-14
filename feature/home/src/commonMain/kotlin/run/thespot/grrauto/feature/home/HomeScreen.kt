@@ -192,7 +192,7 @@ private fun Device(s: Console) {
     WeftText("네트워크 설정을 저장한 뒤 재부팅하세요.",role=WeftTextRole.Caption)
     WeftText(when (s.timeSynced) {
         true -> "동글 시간 동기화됨"
-        false -> "동글 시간 동기화 미지원 · 펌웨어에 시간 설정이 없어 재부팅 후 시계가 초기화될 수 있습니다."
+        false -> "동글 시간 동기화 실패 · 앱을 먼저 열어 동기화한 뒤 AA를 연결하세요."
         null -> "동글 시간 동기화 확인 중"
     },role=WeftTextRole.Caption)
 }

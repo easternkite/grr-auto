@@ -19,7 +19,7 @@ interface FirmwareApi {
 internal expect fun firmware(http: HttpClient, base: String): FirmwareApi
 internal expect fun wifiClient(): HttpClient
 internal expect suspend fun logTail(response: HttpResponse, file: String): String
-internal expect fun epochMs(): Long
+internal expect fun rfc3339Now(): String
 
 fun JsonObject.str(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
 data class Snapshot(
@@ -69,17 +69,17 @@ class WeftNetworkClient internal constructor(private val base: String, private v
 
     /**
      * Best-effort clock sync. The board has no RTC and its AP has no internet, so it
-     * boots at 1970 and certificate validation (MITM) can fail. aa-proxy-rs v1.3.0 has
-     * no documented time endpoint; this posts the phone epoch to /time and reports
-     * whether the firmware accepted it, so a future firmware endpoint lights up
-     * without an app change. Never throws for a missing endpoint.
+     * boots at 1970 and certificate validation (MITM) can fail. aa-proxy-rs v1.3.0
+     * src/web.rs accepts POST /set-time with a plain-text RFC3339 body and sets the
+     * clock via clock_settime. Sync before starting an AA session: a session that
+     * already fell back to passthrough stays passthrough until reconnect. Never throws.
      */
     suspend fun syncTime(): Boolean = try {
         session { http, _ ->
-            http.post(base + "time") {
+            http.post(base + "set-time") {
                 expectSuccess = false
-                contentType(ContentType.Application.Json)
-                setBody(buildJsonObject { put("epoch_ms", epochMs()) }.toString())
+                contentType(ContentType.Text.Plain)
+                setBody(rfc3339Now())
             }.status.isSuccess()
         }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e
