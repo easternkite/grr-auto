@@ -79,3 +79,6 @@ internal actual fun firmware(http: HttpClient, base: String) = de.jensklingenber
 
 internal actual fun rfc3339Now(): String =
     java.time.OffsetDateTime.now().format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
+internal actual fun localTimeLabel(): String =
+    java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))

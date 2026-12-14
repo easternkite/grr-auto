@@ -191,9 +191,12 @@ private fun Device(s: Console) {
     Toggle(s,"enable_ssh","SSH","점검 후에는 꺼 두세요.")
     WeftText("네트워크 설정을 저장한 뒤 재부팅하세요.",role=WeftTextRole.Caption)
     WeftText(when (s.timeSynced) {
-        true -> "동글 시간 동기화됨"
-        false -> "동글 시간 동기화 실패 · 앱을 먼저 열어 동기화한 뒤 AA를 연결하세요."
-        null -> "동글 시간 동기화 확인 중"
+        true -> "동글 시간 동기화됨" + (s.lastTimeSyncLabel?.let { " · 마지막 동기화 $it" } ?: "") +
+            " · 30초마다 자동 동기화"
+        false -> "동글 시간 동기화 실패 · 자동 재시도 중" +
+            (s.lastTimeSyncLabel?.let { " (마지막 성공 $it)" } ?: "")
+        null -> "동글 시간 동기화 확인 중" +
+            (s.lastTimeSyncLabel?.let { " · 마지막 동기화 $it" } ?: "")
     },role=WeftTextRole.Caption)
 }
 

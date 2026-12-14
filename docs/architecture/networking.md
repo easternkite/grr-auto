@@ -171,7 +171,13 @@ does not survive reboot). Loads retry transient failures (`DongleUnreachable`,
 Errors are typed — `NoDongleWifi`, `IncompatibleFirmware`, `DongleHttp`,
 `DongleUnreachable` — and `Console.describe` maps each to its own message.
 `syncTime()` posts the phone time as plain-text RFC3339 to `POST /set-time`
-best-effort (aa-proxy-rs v1.3.0 `src/web.rs`, `clock_settime`). Sync happens on
-connect; open the app before starting AA, because a session that already fell
-back to passthrough (1970 clock, MITM cert failure) stays passthrough until
+best-effort (aa-proxy-rs v1.3.0 `src/web.rs`, `clock_settime`). The board has
+no RTC, so sync is not one-shot (0.3.3): `Console.syncClock` re-posts every
+30 s while connected, forces a sync when the dongle answers again after poll
+failures (reboot/Wi-Fi drop while the app stayed open) or when `/version`
+betrays a reset (uptime backwards / board time far off — v1.3.0 exposes
+neither, so the failure transition and cadence are the signals), and a clean
+draft auto-reloads on that transition to re-apply the wiped overlay. Open the
+app before starting AA, because a session that already fell back to
+passthrough (1970 clock, MITM cert failure) stays passthrough until
 reconnect.

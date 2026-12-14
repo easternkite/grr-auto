@@ -2,6 +2,9 @@ package run.thespot.grrauto.feature.home
 
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
+import kotlin.time.Clock
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.serialization.json.*
 import run.thespot.grrauto.core.network.*
 
@@ -25,8 +28,12 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
     /** Real link state from polling, not just "a snapshot was loaded once". */
     var online by mutableStateOf(false)
     var pollFailures by mutableStateOf(0)
-    /** null = not tried, true = firmware accepted /set-time, false = sync failed. */
+    /** null = not tried/stale, true = firmware accepted /set-time, false = sync failed. */
     var timeSynced by mutableStateOf<Boolean?>(null)
+    /** Phone wall-clock (HH:mm:ss) of the last accepted /set-time, for the device tab. */
+    var lastTimeSyncLabel by mutableStateOf<String?>(null)
+    private var lastSyncMark: TimeMark? = null
+    private var lastUptimeSec: Long? = null
     var awaitingReboot by mutableStateOf(false)
     /**
      * True after saving media/mitm/overlay changes: the preview sink and the
@@ -84,7 +91,7 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
                     data = client.load()
                     repairNote = "재부팅으로 사라진 오버레이를 다시 적용했습니다. Android Auto를 다시 연결하세요."
                 }
-                if (timeSynced != true) timeSynced = client.syncTime()
+                syncClock(force = true)
                 awaitingReboot = false
                 return data
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
@@ -99,6 +106,26 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
         throw last ?: IllegalStateException("load failed")
     }
 
+    /**
+     * Offer the phone clock to the board. The board has no RTC: every reboot
+     * returns it to 1970, so a one-shot sync on first connect goes stale the
+     * moment the dongle restarts while the app stays open (the AA handshake
+     * then dies at stage 1 / MITM cert validation). Sync is therefore
+     * periodic (30 s) and forced on reconnect/reboot signals.
+     */
+    suspend fun syncClock(force: Boolean = false): Boolean {
+        val mark = lastSyncMark
+        if (!force && timeSynced == true && mark != null &&
+            mark.elapsedNow().inWholeSeconds < SYNC_INTERVAL_SEC) return true
+        val ok = client.syncTime()
+        timeSynced = ok
+        if (ok) {
+            lastSyncMark = TimeSource.Monotonic.markNow()
+            lastTimeSyncLabel = client.nowLabel()
+        }
+        return ok
+    }
+
     /** One status-poll tick. Never overwrites the draft; only link state changes. */
     suspend fun poll() {
         if (demo || busy) return
@@ -111,13 +138,26 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
             return
         }
         try {
-            client.ping()
+            val version = client.ping()
+            // Answering again after failures = the dongle rebooted (or Wi-Fi
+            // dropped) while the app stayed open: its clock is back at 1970
+            // and /dev/shm overlay is gone, whatever timeSynced still says.
+            val wasOffline = !online || pollFailures > 0
+            val rebooted = wasOffline || needsResync(version, lastUptimeSec)
+            lastUptimeSec = uptimeSec(version) ?: lastUptimeSec
             online = true
             pollFailures = 0
+            if (rebooted && !dirty) {
+                // Clean draft: full reload force-syncs the clock and re-applies
+                // the remembered overlay the reboot wiped.
+                receive(loadFresh()); message = repairNote; repairNote = ""
+            } else {
+                syncClock(force = rebooted)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) {
             pollFailures++
-            if (pollFailures >= 2) online = false
+            if (pollFailures >= 2) { online = false; timeSynced = null }
         }
     }
 
@@ -225,6 +265,8 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
                     receive(null)
                     awaitingReboot = true
                     timeSynced = null
+                    lastSyncMark = null
+                    lastUptimeSec = null
                     message = "재부팅을 요청했습니다. 동글이 돌아오면 자동으로 다시 연결합니다."
                 }
             }
@@ -236,6 +278,39 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
         } finally { busy = false }
     }
     companion object {
+        /** Periodic /set-time cadence while connected (poll runs every 5 s). */
+        const val SYNC_INTERVAL_SEC = 30L
+
+        /** Board uptime if a future /version exposes it; v1.3.0 does not. */
+        fun uptimeSec(version: JsonObject): Long? =
+            listOf("uptime_secs", "uptime_seconds", "uptime")
+                .firstNotNullOfOrNull { version[it]?.jsonPrimitive?.longOrNull }
+
+        /**
+         * True when /version itself betrays a reboot/clock reset: uptime went
+         * backwards, or a reported board time is far from the phone clock
+         * (1970 after reboot). Absent fields (v1.3.0) return false; the
+         * poll-failure transition and the 30 s cadence cover that firmware.
+         */
+        fun needsResync(
+            version: JsonObject,
+            lastUptimeSec: Long?,
+            nowEpochSec: Long = Clock.System.now().epochSeconds,
+        ): Boolean {
+            val uptime = uptimeSec(version)
+            if (uptime != null && lastUptimeSec != null && uptime < lastUptimeSec) return true
+            for (key in listOf("time", "datetime", "now", "epoch", "epoch_secs")) {
+                val raw = version[key]?.jsonPrimitive?.contentOrNull ?: continue
+                val epoch = raw.toLongOrNull()
+                if (epoch != null) {
+                    if (kotlin.math.abs(epoch - nowEpochSec) > 300) return true
+                } else {
+                    val year = raw.take(4).toIntOrNull()
+                    if (year != null && year < 2020) return true
+                }
+            }
+            return false
+        }
         /** Wi-Fi identity: only re-read at board start, so these need a reboot. */
         val rebootKeys = setOf("band","channel","ssid","wpa_passphrase","country_code","external_antenna")
         /** Latched at AA session start (SDR): need an AA reconnect, not a reboot. */

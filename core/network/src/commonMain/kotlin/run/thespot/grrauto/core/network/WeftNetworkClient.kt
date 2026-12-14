@@ -20,6 +20,7 @@ internal expect fun firmware(http: HttpClient, base: String): FirmwareApi
 internal expect fun wifiClient(): HttpClient
 internal expect suspend fun logTail(response: HttpResponse, file: String): String
 internal expect fun rfc3339Now(): String
+internal expect fun localTimeLabel(): String
 
 fun JsonObject.str(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
 data class Snapshot(
@@ -97,6 +98,9 @@ class WeftNetworkClient internal constructor(private val base: String, private v
      * clock via clock_settime. Sync before starting an AA session: a session that
      * already fell back to passthrough stays passthrough until reconnect. Never throws.
      */
+    /** Phone wall-clock label (HH:mm:ss) for the last-sync readout. */
+    fun nowLabel(): String = localTimeLabel()
+
     suspend fun syncTime(): Boolean = try {
         session { http, _ ->
             http.post(base + "set-time") {

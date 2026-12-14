@@ -18,6 +18,7 @@ reboot that applies them. Code: `HomeScreen.kt` → `Device`, `Toggle`; screensh
 | `외장 안테나` switch | `external_antenna` | Supporting text: enable only with a real antenna attached |
 | `SSH` switch | `enable_ssh` | Supporting text: turn it off after maintenance |
 | `네트워크 설정을 저장한 뒤 재부팅하세요.` (Caption) | — | The board only re-reads the Wi-Fi config on start |
+| Time-sync caption | — | `동글 시간 동기화됨 · 마지막 동기화 HH:mm:ss · 30초마다 자동 동기화`; failure/stale states keep the last success time (0.3.3) |
 | `동글 재부팅` (Secondary, full width) | — | Opens the reboot confirmation; disabled while `busy`, in demo mode, or when `dirty` |
 
 ## Interactions worth knowing

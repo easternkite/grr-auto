@@ -2,6 +2,8 @@ package run.thespot.grrauto.feature.home
 
 import kotlin.test.*
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import run.thespot.grrauto.core.network.*
 
 class ConsoleTest {
@@ -84,5 +86,18 @@ class ConsoleTest {
         s.reconnectRequired = true
         s.markReconnected()
         assertFalse(s.reconnectRequired)
+    }
+
+    @Test fun resyncDetectsRebootSignals() {
+        val now = 1_797_000_000L
+        // v1.3.0 /version has no time/uptime: no signal, cadence covers it.
+        assertFalse(Console.needsResync(buildJsonObject { put("version", "1.3.0") }, 500, now))
+        // Uptime went backwards = reboot.
+        assertTrue(Console.needsResync(buildJsonObject { put("uptime_secs", 12) }, 500, now))
+        assertFalse(Console.needsResync(buildJsonObject { put("uptime_secs", 600) }, 500, now))
+        // Board clock at 1970 (epoch or RFC3339) = reboot without RTC.
+        assertTrue(Console.needsResync(buildJsonObject { put("epoch", 480) }, null, now))
+        assertTrue(Console.needsResync(buildJsonObject { put("time", "1970-01-01T00:08:04Z") }, null, now))
+        assertFalse(Console.needsResync(buildJsonObject { put("epoch", now - 60) }, null, now))
     }
 }
