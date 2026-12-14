@@ -91,4 +91,87 @@ class ProtocolTest {
             assertSame(frame,client.preview(frame))
         } finally { server.stop(0) }
     }
+
+    @Test fun overlayToggleOnlySaveStillPutsOverlay() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var config = """{"ssid":"TEST","overlay_enabled":false}"""
+        var overlay = """{"enabled":false,"exists":true,"overlay":{"text":"A"}}"""
+        val writes = mutableListOf<String>()
+        server.createContext("/") { request ->
+            val path = request.requestURI.path
+            if (request.requestMethod != "GET") writes.add(request.requestMethod + " " + path)
+            val body = when (path) {
+                "/version" -> """{"board":"radxa03w","version":"1.3.0"}"""
+                "/overlay" -> {
+                    if (request.requestMethod == "PUT") {
+                        val sent = Json.parseToJsonElement(request.requestBody.bufferedReader().readText()).jsonObject
+                        overlay = buildJsonObject {
+                            put("enabled", sent.getValue("enabled")); put("exists", true)
+                            put("overlay", sent.getValue("overlay"))
+                        }.toString()
+                    }
+                    overlay
+                }
+                "/config" -> {
+                    if (request.requestMethod == "POST") config = request.requestBody.bufferedReader().readText()
+                    config
+                }
+                else -> "ok"
+            }.toByteArray()
+            request.responseHeaders.add("Content-Type","application/json")
+            request.sendResponseHeaders(200,body.size.toLong())
+            request.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val client = WeftNetworkClient("http://127.0.0.1:${server.address.port}/") { HttpClient(OkHttp) }
+            val initial = client.load()
+            // Style unchanged, only overlay_enabled flips: PUT /overlay must still happen.
+            client.save(initial, buildJsonObject { put("overlay_enabled", true) }, initial.overlay)
+            assertEquals(listOf("POST /config","PUT /overlay"), writes)
+            assertTrue(client.load().overlayEnabled)
+        } finally { server.stop(0) }
+    }
+
+    @Test fun previewFailuresCarryReasonChannelAndBody() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var currentCode = 404
+        var previewBody = "no media sink for this channel yet (is media_dump_base_port configured?)"
+        server.createContext("/") { req ->
+            val path = req.requestURI.path
+            val (code, body) = when {
+                path == "/version" -> 200 to """{"board":"radxa03w","version":"1.3.0"}"""
+                path == "/sdr-ui/current" -> currentCode to
+                    if (currentCode == 404) """{"error":"sdr_ui_current_not_available"}"""
+                    else """{"displays":[{"display_type":"DISPLAY_TYPE_MAIN","service_id":8}]}"""
+                path.startsWith("/sdr-ui/preview/") -> 404 to previewBody
+                else -> 200 to "ok"
+            }
+            val bytes = body.toByteArray()
+            req.sendResponseHeaders(code, bytes.size.toLong())
+            req.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val client = WeftNetworkClient("http://127.0.0.1:${server.address.port}/") { HttpClient(OkHttp) }
+            var e = assertFailsWith<FramePending> { client.preview(null) }
+            assertEquals(PreviewReason.NoServiceDiscovery, e.reason)
+            assertEquals(404, e.status)
+            currentCode = 200
+            e = assertFailsWith<FramePending> { client.preview(null) }
+            assertEquals(PreviewReason.NoMediaSink, e.reason)
+            assertEquals(8, e.channel)
+            assertTrue(e.detail.contains("media_dump_base_port"))
+            previewBody = "no preview frame available yet: ch 0x08: no codec config cached yet for this channel"
+            e = assertFailsWith<FramePending> { client.preview(null) }
+            assertEquals(PreviewReason.NoCodecConfig, e.reason)
+            previewBody = "no preview frame available yet: ch 0x08: no IDR frame cached yet for this channel"
+            e = assertFailsWith<FramePending> { client.preview(null) }
+            assertEquals(PreviewReason.NoIdrFrame, e.reason)
+            previewBody = "no preview frame available yet: ch 0x09: no IDR frame cached yet for this channel"
+            e = assertFailsWith<FramePending> { client.preview(null) }
+            assertEquals(PreviewReason.WrongChannel, e.reason)
+            assertEquals(9, e.channel)
+        } finally { server.stop(0) }
+    }
 }

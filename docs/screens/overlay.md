@@ -45,7 +45,8 @@ side of this (file path, latching, templates, fonts) is
   `오버레이를 쓰려면 화면 탭에서 MITM을 켜세요.` if the user turns MITM off while the overlay is on.
 - **Every edit is a dirty edit.** `text`, anchors, scale, opacity and colour go through `paint()`, so
   they dirty the draft without appearing in `edits`; `save` sends the overlay separately with
-  `PUT /overlay` only when it differs from the loaded one.
+  `PUT /overlay` when it differs from the loaded one **or** when `overlay_enabled` was toggled
+  (a toggle-only save must still PUT, or the session-latched flag never moves).
 - **Size depends on the font.** Without a `font_path` the board draws a built-in bitmap font and the
   slider stops at 6; with a `.ttf` it reaches 64. The editor reads the loaded `font_path` to decide,
   so changing the font on the board changes the slider's range on the next reload.

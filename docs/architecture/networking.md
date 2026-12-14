@@ -87,9 +87,9 @@ POST /config        merged = live + changes          (only when changes is not e
 POST /config-entry  {"key":"media_dump_base_port","value":null}   (only when clearing that port)
 saved = GET /config
 check every changes[key] == saved[key]               (else IllegalStateException)
-PUT  /overlay       {"enabled": merged.overlay_enabled, "overlay": style}   (only when style differs)
-saved = GET /overlay .overlay
-check every style[key] == saved[key]
+PUT  /overlay       {"enabled": merged.overlay_enabled, "overlay": style}   (style differs OR overlay_enabled toggled)
+saved = GET /overlay
+check every style[key] == saved.overlay[key] and saved.enabled == merged.overlay_enabled
 ```
 
 Why each step exists:
@@ -113,7 +113,7 @@ Why each step exists:
 | Type | Thrown when | Reported as |
 | --- | --- | --- |
 | `Changed` | The board's config or overlay moved under the draft | `동글 설정이 바뀌었습니다. 다시 불러오세요.` |
-| `FramePending` | No main display, no cached frame yet, or `404` on a preview | `아직 화면이 없습니다…` (inside the preview panel, not as a global message) |
+| `FramePending(reason, channel, status, detail)` | Preview unavailable: no SDR, no main display, no media sink, no codec config, no IDR, wrong channel, or an unknown 404 body | Reason-specific Korean text with channel/status (inside the preview panel) |
 | `ClientRequestException` | Any non-2xx on `/config`, `/overlay`, `/config-entry`, `/download`, `/reboot` | generic or save-specific message, per [app-state.md](app-state.md#failures) |
 | `IllegalArgumentException` / `IllegalStateException` | Version gate, `require` on a PNG content type, size check, verification mismatch | generic connection message (except verification, see above) |
 | `IllegalStateException("No dongle Wi-Fi")` | `wifiClient()` found no Wi-Fi network with a `10.0.0.x` address | generic connection message |

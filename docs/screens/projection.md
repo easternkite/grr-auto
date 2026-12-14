@@ -30,7 +30,7 @@ MITM 모드                               [switch]  supporting: 동글에서 화
 │  chips: 기본 · 130 · 160                  │
 └──────────────────────────────────────────┘
 차량 GPS 공유                            [switch]  supporting: 로컬 WebSocket으로 위치를 제공
-caption: 변경 후 Android Auto를 다시 연결하세요.
+caption: 미디어·MITM 변경은 저장 후 AA 연결을 끊고 다시 연결해야 적용됩니다. 동글 재부팅은 필요 없습니다.
 ```
 
 ## What the preview can show
@@ -42,14 +42,16 @@ The state is decided in this order (`ProjectionPreview`):
 | demo mode | the sample road with `예시 화면` and `82 km/h \| 14:32` |
 | a frame has been decoded | the PNG, `ContentScale` filling the box |
 | media sharing off (`port == null`) | `미디어 공유 꺼짐` |
-| media sharing or MITM edited but not saved/rebooted | `설정 저장 후 재부팅하세요` |
+| media/MITM/overlay saved, AA not yet reconnected | `AA 연결을 끊고 다시 연결하세요` |
+| media sharing or MITM edited but not saved | `설정을 저장하세요` |
 | a fetch is in flight | `화면을 불러오는 중…` |
 | none of the above | `Android Auto 연결 후 화면을 불러오세요` |
 
 `ready` — the condition that enables the two fetch controls — is narrower than `configured`: it
-requires `media_dump_base_port > 0`, `mitm == "true"`, and that neither `media_dump_base_port` nor
-`mitm` is in the unsaved `edits`. Editing either one disables fetching until the board has the new
-value and has restarted, because the board's media sink does not exist until then.
+requires `media_dump_base_port > 0`, `mitm == "true"`, neither `media_dump_base_port` nor `mitm`
+in the unsaved `edits`, and `reconnectRequired == false`. The board's media sink is registered at
+session SDR, so after saving media/MITM/overlay changes fetching stays gated behind
+`AA 다시 연결했어요` until the user disconnects and reconnects AA (no dongle reboot).
 
 `key(s.original, s.port, s.config.str("mitm"))` wraps the whole preview: when the snapshot, the port,
 or MITM changes, the preview composable is rebuilt and its remembered frame, age and error are

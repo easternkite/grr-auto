@@ -85,7 +85,8 @@ WPA passphrase range, and the app never shows the phrase it is replacing.
 
 | Changed keys include | Message |
 | --- | --- |
-| any of `media_dump_base_port`, `mitm`, `band`, `channel`, `ssid`, `wpa_passphrase`, `country_code`, `external_antenna` | `저장 완료 · 기기 탭에서 재부팅한 뒤 다시 연결하세요.` |
+| any of `band`, `channel`, `ssid`, `wpa_passphrase`, `country_code`, `external_antenna` (`rebootKeys`) | `저장 완료 · 기기 탭에서 동글을 재부팅한 뒤 AA를 다시 연결하세요.` |
+| any of `media_dump_base_port`, `mitm`, `overlay_enabled` (`reconnectKeys`) | `저장 완료 · AA 연결을 끊고 다시 연결하세요. 동글 재부팅은 필요 없습니다…` and `reconnectRequired` gates the preview until `AA 다시 연결했어요` |
 | none of the above | `저장 완료 · Android Auto를 다시 연결하세요.` |
 | demo mode | `체험 화면에만 반영했습니다.` |
 

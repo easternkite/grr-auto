@@ -51,9 +51,11 @@ location and telemetry toggles only flip config keys, they do not subscribe to a
   `400 {"status":"error","message":"Invalid config payload: …"}`. A body missing an optional field is
   accepted — that is the quirk below. The handler replaces the whole live config, saves it to
   `config.toml`, and returns the new config.
-- Some changes take effect only after a restart: Wi-Fi identity (`ssid`, `wpa_passphrase`, `band`,
-  `channel`, `country_code`, `external_antenna`), `mitm`, and `media_dump_base_port`. That is why a
-  save touching them says "재부팅한 뒤 다시 연결하세요" and offers `동글 재부팅` on the 기기 tab.
+- Wi-Fi identity changes (`ssid`, `wpa_passphrase`, `band`, `channel`, `country_code`,
+  `external_antenna`) take effect only after a board restart, so a save touching them says
+  "동글을 재부팅한 뒤 AA를 다시 연결하세요". `mitm`, `media_dump_base_port`, and `overlay_enabled`
+  are instead latched at AA session start (SDR): they need an AA disconnect/reconnect, **not** a
+  dongle reboot, and the app gates the preview until the user confirms the reconnect.
 
 ### `POST /config-entry`
 
@@ -91,7 +93,8 @@ key needs the same pair of writes.
 `PUT /overlay` takes `{"enabled": <bool>, "overlay": { …OverlayConfig… }}`. The enabled flag is
 **latched per Android Auto session** (`reconnect_required_for_enable_change: true`): writing it while
 a session is live does not add or remove the video overlay until the phone reconnects, and the app
-says `변경 후 Android Auto를 다시 연결하세요`.
+says `AA 연결을 끊고 다시 연결하세요`. A toggle-only save (style unchanged) must still
+`PUT /overlay` — `POST /config` alone does not move the latched flag (fixed in 0.3.2).
 
 Overlay text is a template, expanded by the firmware on every poll
 (`src/overlay_vars.rs`):
@@ -131,10 +134,15 @@ This is a **still frame**, not a live feed:
 - `304 Not Modified` for an `If-None-Match` equal to the current ETag: the cached IDR burst has not
   changed, so no decode is paid. The app reuses its previous PNG **only if the channel is the same**.
 - `404` when there is no media sink for that channel (`is media_dump_base_port configured?`) or no
-  cached IDR burst yet (`no preview frame available yet: …`).
+  cached IDR burst yet (`no preview frame available yet: ch 0x08: no codec config cached yet…`
+  or `…: no IDR frame cached yet…`).
+- The sink is registered at session SDR only when `mitm = true` **and** `media_dump_base_port`
+  was already set before the session started; enabling either mid-session yields the no-sink 404
+  until AA reconnects.
 - The firmware decodes the cached IDR burst (the keyframe plus the contiguous units right after it)
   on the blocking thread pool, precisely because the decode can take seconds. A preview request while
-  no IDR is cached is a 404, not a hang — the app maps both 404 shapes to `FramePending`.
+  no IDR is cached is a 404, not a hang — the app parses the body into a typed
+  `FramePending(PreviewReason, channel, status, detail)` and shows the reason in Korean.
 
 Because the PNG is the cached keyframe burst, a static image can be old. The app shows the age
 (`X-Frame-Age-Secs` plus elapsed time while the window has focus) instead of implying "live".
@@ -163,7 +171,7 @@ immediately drops to the connect screen and tells the user to rejoin the Wi-Fi.
 - Nothing in this contract is encrypted, so no secret may be *added* to it. If the app ever needs a
   credential, that is a firmware change (TLS or an auth token), not an app-side field.
 
-## Known gaps against v1.3.0 (0.3.1)
+## Known gaps against v1.3.0 (0.3.2)
 
 - **Clock sync.** The board has no RTC and its AP has no internet, so it boots
   at 1970; certificate validation for MITM can then fail and the firmware falls

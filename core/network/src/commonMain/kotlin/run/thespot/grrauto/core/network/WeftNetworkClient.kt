@@ -36,7 +36,29 @@ class IncompatibleFirmware(val board: String, val firmware: String) : Exception(
 class DongleHttp(val status: Int, val path: String) : Exception("Dongle HTTP $status on $path")
 /** Transport failure: timeout, refused, reset — board unreachable or rebooting. */
 class DongleUnreachable(cause: Throwable?) : Exception("Dongle unreachable", cause)
-class FramePending : Exception()
+/** Why a preview frame is not available yet; the UI wording differs per reason. */
+enum class PreviewReason {
+    /** /sdr-ui/current 404: no ServiceDiscoveryResponse observed (AA not connected yet). */
+    NoServiceDiscovery,
+    /** SDR exists but has no usable DISPLAY_TYPE_MAIN service_id. */
+    NoMainDisplay,
+    /** No media sink for the channel: media_dump_base_port/mitm were not set before the session SDR. */
+    NoMediaSink,
+    /** Sink exists but no codec config cached yet. */
+    NoCodecConfig,
+    /** Sink exists but no IDR keyframe burst cached yet. */
+    NoIdrFrame,
+    /** The board answered for a different channel than the one requested. */
+    WrongChannel,
+    /** Any other 404 body from the preview endpoint; [FramePending.detail] carries it. */
+    Unknown,
+}
+class FramePending(
+    val reason: PreviewReason = PreviewReason.Unknown,
+    val channel: Int? = null,
+    val status: Int? = null,
+    val detail: String = "",
+) : Exception("Preview pending: $reason channel=$channel status=$status $detail")
 class ProjectedFrame(val png: ByteArray, val tag: String?, val age: Long?, val channel: Int)
 
 class WeftNetworkClient internal constructor(private val base: String, private val open: () -> HttpClient) {
@@ -53,6 +75,7 @@ class WeftNetworkClient internal constructor(private val base: String, private v
         } catch (e: IncompatibleFirmware) { throw e
         } catch (e: Changed) { throw e
         } catch (e: FramePending) { throw e
+        } catch (e: DongleHttp) { throw e
         } catch (e: ClientRequestException) {
             throw DongleHttp(e.response.status.value, e.response.call.request.url.encodedPath)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
@@ -100,35 +123,58 @@ class WeftNetworkClient internal constructor(private val base: String, private v
 
     // The SDR service ID is the media channel. Display IDs and TCP offsets are unrelated.
     suspend fun preview(previous: ProjectedFrame?): ProjectedFrame = session { http, _ ->
-        try {
-            val current = http.fetch("sdr-ui/current")
-            val channel = current["displays"]?.jsonArray?.firstOrNull {
-                it.jsonObject.str("display_type") == "DISPLAY_TYPE_MAIN"
-            }?.jsonObject?.str("service_id")?.toIntOrNull()?.takeIf { it in 0..255 }
-                ?: throw FramePending()
-            val cached = previous?.takeIf { it.channel == channel }
-            http.prepareGet(base + "sdr-ui/preview/$channel") {
-                expectSuccess = false
-                cached?.tag?.let { header(HttpHeaders.IfNoneMatch, it) }
-            }.execute { response ->
-                when (response.status) {
-                    HttpStatusCode.NotModified -> cached ?: throw FramePending()
-                    HttpStatusCode.NotFound -> throw FramePending()
-                    HttpStatusCode.OK -> {
-                        check(response.contentType()?.match(ContentType.Image.PNG) == true)
-                        val limit = 4L * 1024 * 1024
-                        val png = response.bodyAsChannel().readBuffer(limit + 1).readByteArray()
-                        check(png.size in 1..limit.toInt())
-                        ProjectedFrame(png, response.headers[HttpHeaders.ETag],
-                            response.headers["X-Frame-Age-Secs"]?.toLongOrNull()?.coerceAtLeast(0), channel)
-                    }
-                    else -> error("Preview request failed")
+        // expectSuccess=false: a 404 here is a normal state (no AA session yet),
+        // and its body says which state — do not collapse it into a generic error.
+        val currentResponse = http.get(base + "sdr-ui/current") { expectSuccess = false }
+        if (currentResponse.status == HttpStatusCode.NotFound) throw FramePending(
+            PreviewReason.NoServiceDiscovery, status = 404, detail = currentResponse.bodyAsText().take(200))
+        if (!currentResponse.status.isSuccess()) throw DongleHttp(
+            currentResponse.status.value, currentResponse.call.request.url.encodedPath)
+        val current = Json.parseToJsonElement(currentResponse.bodyAsText()).jsonObject
+        val channel = current["displays"]?.jsonArray?.firstOrNull {
+            it.jsonObject.str("display_type") == "DISPLAY_TYPE_MAIN"
+        }?.jsonObject?.str("service_id")?.toIntOrNull()?.takeIf { it in 0..255 }
+            ?: throw FramePending(PreviewReason.NoMainDisplay, status = 200,
+                detail = "displays=" + (current["displays"]?.jsonArray?.size ?: 0))
+        val cached = previous?.takeIf { it.channel == channel }
+        http.prepareGet(base + "sdr-ui/preview/$channel") {
+            expectSuccess = false
+            cached?.tag?.let { header(HttpHeaders.IfNoneMatch, it) }
+        }.execute { response ->
+            when (response.status) {
+                HttpStatusCode.NotModified -> cached ?: throw FramePending(
+                    PreviewReason.NoIdrFrame, channel, 304)
+                HttpStatusCode.NotFound -> throw previewPending(channel, response.bodyAsText())
+                HttpStatusCode.OK -> {
+                    check(response.contentType()?.match(ContentType.Image.PNG) == true)
+                    val limit = 4L * 1024 * 1024
+                    val png = response.bodyAsChannel().readBuffer(limit + 1).readByteArray()
+                    check(png.size in 1..limit.toInt())
+                    ProjectedFrame(png, response.headers[HttpHeaders.ETag],
+                        response.headers["X-Frame-Age-Secs"]?.toLongOrNull()?.coerceAtLeast(0), channel)
                 }
+                else -> throw DongleHttp(response.status.value, response.call.request.url.encodedPath)
             }
-        } catch (e: ClientRequestException) {
-            if (e.response.status == HttpStatusCode.NotFound) throw FramePending()
-            throw e
         }
+    }
+
+    /**
+     * Map an aa-proxy-rs v1.3.0 preview 404 body to a reason. Bodies (src/web.rs,
+     * src/sdr_ui_preview.rs): "no media sink for this channel yet (is
+     * media_dump_base_port configured?)", "no preview frame available yet: ch 0x08:
+     * no codec config cached yet for this channel", "...: no IDR frame cached yet...".
+     */
+    private fun previewPending(channel: Int, body: String): FramePending {
+        val detail = body.trim().take(200)
+        val answered = Regex("""ch 0x([0-9a-fA-F]+)""").find(detail)?.groupValues?.get(1)?.toIntOrNull(16)
+        val reason = when {
+            answered != null && answered != channel -> PreviewReason.WrongChannel
+            "no media sink" in detail -> PreviewReason.NoMediaSink
+            "no codec config" in detail -> PreviewReason.NoCodecConfig
+            "no IDR" in detail || "IDR burst was empty" in detail -> PreviewReason.NoIdrFrame
+            else -> PreviewReason.Unknown
+        }
+        return FramePending(reason, answered ?: channel, 404, detail)
     }
 
     suspend fun load() = session { http, version ->
@@ -170,8 +216,13 @@ class WeftNetworkClient internal constructor(private val base: String, private v
                     put("overlay", style)
                 }.toString())
             }
-            val saved = http.fetch("overlay").getValue("overlay").jsonObject
+            val envelope = http.fetch("overlay")
+            val saved = envelope.getValue("overlay").jsonObject
             check(style.all { saved[it.key] == it.value })
+            // A toggle-only save (overlay_enabled changed, style unchanged) must
+            // still land the enabled flag; verify it, not just the style body.
+            check(envelope["enabled"]?.jsonPrimitive?.booleanOrNull ==
+                merged["overlay_enabled"]?.jsonPrimitive?.booleanOrNull)
         }
     }
     suspend fun reboot() = session { http, _ -> http.post(base + "reboot").bodyAsText() }

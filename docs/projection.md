@@ -15,7 +15,7 @@ MediaSink (board)                            WeftNetworkClient.preview(previous)
   │                                            │   If-None-Match: previous.tag (same channel)│
   │  decode burst → PNG ≤960 px ──────────────►│ 200 PNG + ETag + X-Frame-Age-Secs           │
   │  (blocking pool, may take seconds)         │ 304 → reuse previous frame (no decode here) │
-  │                                            │ 404 → FramePending                          │
+  │                                            │ 404 → FramePending(reason, channel, body)   │
   │                                            └─ ProjectedFrame(png, tag, age, channel) ──►│
   │                                                                                          ├─ decodeProjection(png)
   │                                                                                          │  BitmapFactory, PNG, ≤1920 px
@@ -115,10 +115,14 @@ frame visible while a new one loads, so a refresh does not flash empty.
 
 | Cause | Panel / caption |
 | --- | --- |
-| no main display in `/sdr-ui/current`, 404 from `current`, 404 or no sink on `preview` | `아직 화면이 없습니다. 동글 재부팅 후 Android Auto를 연결하세요.` |
-| any other exception (timeout, no Wi-Fi, non-2xx) | `화면을 불러오지 못했습니다. 동글 Wi-Fi를 확인하세요.` |
+| 404 from `/sdr-ui/current` | `아직 Android Auto 화면 정보가 없습니다. AA 연결을 끊고 다시 연결한 뒤 불러오세요.` |
+| no main display in `/sdr-ui/current` | `메인 화면 채널을 찾지 못했습니다…` |
+| 404 no media sink on `preview` | `미디어 수신 채널이 없습니다 (채널 N). 미디어 공유와 MITM을 켜서 저장한 뒤, AA 연결을 끊고 다시 연결하세요…` |
+| 404 no codec config / no IDR / wrong channel | Reason-specific text with the channel (`코덱 설정이 아직 없습니다…`, `키프레임(IDR)이 아직 없습니다…`, `동글이 다른 채널로 응답했습니다…`) |
+| any other exception (timeout, no Wi-Fi) | `화면을 불러오지 못했습니다. 동글 Wi-Fi를 확인하세요.` (non-2xx shows the HTTP status) |
 | media sharing off | `미디어 공유 꺼짐` |
-| media share / MITM edited, not yet saved + rebooted | `설정 저장 후 재부팅하세요` |
+| media/MITM/overlay saved, AA not yet reconnected | `AA 연결을 끊고 다시 연결하세요` + `AA 다시 연결했어요` button; fetching is gated |
+| media share / MITM edited, not yet saved | `설정을 저장하세요` |
 | nothing fetched yet | `Android Auto 연결 후 화면을 불러오세요` |
 
 Errors are shown inside the panel area as a `Label` in `colors.error`, and the last successful frame

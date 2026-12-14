@@ -75,11 +75,12 @@ Dependency direction is one-way: `core → feature → composeApp → androidApp
    edited key came back with the edited value. If the edit was "clear media sharing", it also POSTs
    `/config-entry` with a null value, because a full save cannot express an absent optional key
    (see the contract doc).
-7. The overlay is written only when it differs from the loaded one (`PUT /overlay`), and verified by
-   re-reading `/overlay`.
+7. The overlay is written when it differs from the loaded one **or** `overlay_enabled` was toggled
+   (`PUT /overlay`), and verified by re-reading `/overlay` including the `enabled` flag.
 8. `Console.receive(client.load())` replaces the draft with the board's fresh state, `dirty` drops,
-   and the message line says `저장 완료 · 기기 탭에서 재부팅한 뒤 다시 연결하세요.` — network keys
-   need a reboot; everything else needs an Android Auto reconnect. Any failure becomes one of the
+   and the message line classifies the follow-up: Wi-Fi identity keys need a dongle reboot,
+   media/MITM/overlay keys need an AA disconnect/reconnect (preview gated until confirmed),
+   everything else just an Android Auto reconnect. Any failure becomes one of the
    Korean messages in [app-state.md](app-state.md#failures).
 
 The same shape holds for every action: **read → check → write → verify → reload**. The app never

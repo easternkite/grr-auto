@@ -133,10 +133,10 @@ internal fun HomeScreen(s: Console) {
     }, "취소", text = when(s.confirm) {
         "reboot" -> "Wi-Fi와 Android Auto 연결이 끊깁니다. 주차 중에만 진행하세요."
         "save" -> if (s.demo) "실제 동글에는 적용되지 않습니다." else if ("media_dump_base_port" in s.edits && s.port != null)
-            "MITM과 미디어 공유를 켭니다. 같은 네트워크에서 영상과 통화 등 음성 스트림에 인증 없이 접근할 수 있습니다. 신뢰하는 네트워크에서만 사용하세요. 다른 변경 사항도 함께 저장합니다."
+            "MITM과 미디어 공유를 켭니다. 같은 네트워크에서 영상과 통화 등 음성 스트림에 인증 없이 접근할 수 있습니다. 신뢰하는 네트워크에서만 사용하세요. 저장 후 AA 연결을 끊고 다시 연결해야 미리보기가 열립니다(동글 재부팅 불필요). 다른 변경 사항도 함께 저장합니다."
         else "설정 ${s.edits.size}개" +
             (if (s.style != s.original?.overlay) " 및 오버레이 디자인" else "") +
-            "를 저장합니다. 네트워크 변경은 재부팅 후 적용됩니다."
+            "를 저장합니다. 미디어·MITM·오버레이 변경은 AA 재연결 후, Wi-Fi 변경은 동글 재부팅 후 적용됩니다."
         else -> "저장하지 않은 변경 사항은 사라집니다."
     })
 }
@@ -225,12 +225,12 @@ private fun Projection(s: Console) {
         }
     }
     Toggle(s,"collect_location","차량 GPS 공유","지원 차량에서 동글의 로컬 WebSocket으로 위치를 제공합니다.")
-    WeftText("변경 후 Android Auto를 다시 연결하세요.",role=WeftTextRole.Caption)
+    WeftText("미디어·MITM 변경은 저장 후 AA 연결을 끊고 다시 연결해야 적용됩니다. 동글 재부팅은 필요 없습니다.",role=WeftTextRole.Caption)
 }
 
 @Composable
 private fun Overlay(s: Console) {
-    Toggle(s,"overlay_enabled","화면 오버레이","켜면 MITM도 활성화됩니다. 영상 지연이 늘 수 있습니다.")
+    Toggle(s,"overlay_enabled","화면 오버레이","켜면 MITM도 활성화됩니다. 저장 후 AA 연결을 끊고 다시 연결해야 적용됩니다.")
     val style = s.style
     val x = horizontal.indexOf(style.str("anchor_horizontal")).coerceAtLeast(0)
     val y = vertical.indexOf(style.str("anchor_vertical")).coerceAtLeast(0)
@@ -271,7 +271,7 @@ private fun Overlay(s: Console) {
             WeftChip(name,c==rgb,{ s.paint("text_rgb",JsonArray(c.map { JsonPrimitive(it) })) },enabled=!s.busy)
         }
     }
-    WeftText("동글의 /dev/shm 파일은 재부팅하면 지워질 수 있습니다.",role=WeftTextRole.Caption)
+    WeftText("오버레이 켜기/끄기는 AA 세션 시작 시점에 고정됩니다. 저장 후 AA를 다시 연결하세요(동글 재부팅 불필요). /dev/shm 파일은 재부팅하면 지워질 수 있습니다.",role=WeftTextRole.Caption)
 }
 
 @Preview
@@ -320,7 +320,7 @@ internal expect fun decodeProjection(bytes: ByteArray): ImageBitmap
 @Composable
 private fun ProjectionPreview(s: Console) {
     val configured = s.port != null && s.config.str("mitm") == "true"
-    val ready = configured && "media_dump_base_port" !in s.edits && "mitm" !in s.edits
+    val ready = configured && "media_dump_base_port" !in s.edits && "mitm" !in s.edits && !s.reconnectRequired
     val focused = LocalWindowInfo.current.isWindowFocused
     var auto by remember { mutableStateOf(false) }
     var request by remember { mutableIntStateOf(0) }
@@ -353,8 +353,11 @@ private fun ProjectionPreview(s: Console) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e is FramePending) "아직 화면이 없습니다. 동글 재부팅 후 Android Auto를 연결하세요."
-                    else "화면을 불러오지 못했습니다. 동글 Wi-Fi를 확인하세요."
+                error = when (e) {
+                    is FramePending -> s.previewMessage(e)
+                    is DongleHttp -> "동글이 오류를 반환했습니다 (HTTP ${e.status}). 잠시 후 다시 시도하세요."
+                    else -> "화면을 불러오지 못했습니다. 동글 Wi-Fi를 확인하세요."
+                }
             } finally { loading = false }
             if (!auto) break
             delay(5000)
@@ -374,7 +377,8 @@ private fun ProjectionPreview(s: Console) {
             bitmap != null -> Image(bitmap,"Android Auto 메인 화면",Modifier.fillMaxSize())
             else -> WeftText(when {
                 !configured -> "미디어 공유 꺼짐"
-                !ready -> "설정 저장 후 재부팅하세요"
+                s.reconnectRequired -> "AA 연결을 끊고 다시 연결하세요"
+                !ready -> "설정을 저장하세요"
                 loading -> "화면을 불러오는 중…"
                 else -> "Android Auto 연결 후 화면을 불러오세요"
             },Modifier.padding(16.dp),WeftTextRole.Label,Color.White)
@@ -386,6 +390,11 @@ private fun ProjectionPreview(s: Console) {
         if (bitmap != null) WeftText("마지막 캡처  ·  " + (age?.let { "$it"+"초 전" } ?: "시각 미상") +
             "  ·  ${bitmap.width} × ${bitmap.height}",role=WeftTextRole.Caption)
         if (error.isNotBlank()) WeftText(error,role=WeftTextRole.Label,color=LocalWeftTheme.current.colors.error)
+        if (s.reconnectRequired) {
+            WeftText("저장한 미디어·MITM·오버레이 설정은 AA 세션 시작 시점에 고정됩니다. AA 연결을 끊고 다시 연결한 뒤 아래 버튼을 누르세요. 동글 재부팅은 필요 없습니다.",
+                role=WeftTextRole.Label, color=LocalWeftTheme.current.colors.primary)
+            WeftButton("AA 다시 연결했어요", { s.markReconnected(); request++ }, wide, !s.busy)
+        }
         if (ready) {
             WeftButton(if (loading) "불러오는 중…" else "화면 불러오기", { request++ }, wide, !loading && !s.busy)
             WeftListItem("자동 새로고침", supporting="이 탭에서 5초 간격으로 확인",trailing={
@@ -395,5 +404,5 @@ private fun ProjectionPreview(s: Console) {
     }
     WeftListItem("미디어 공유",supporting=if (s.port == null) "켜면 MITM도 활성화됩니다." else "기본 포트 ${s.port}",
         trailing={ WeftSwitch(s.port != null, s::setPreview, enabled=!s.busy) })
-    WeftText("같은 네트워크에 영상과 음성 포트가 열립니다. 사용 후 공유를 끄고 저장한 뒤 동글을 재부팅하세요.",role=WeftTextRole.Caption)
+    WeftText("같은 네트워크에 영상과 음성 포트가 열립니다. 켜고 저장한 뒤 AA 연결을 끊고 다시 연결해야 미리보기가 열립니다. 사용 후에는 공유를 끄고 저장한 뒤 AA를 다시 연결하세요.",role=WeftTextRole.Caption)
 }
