@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity(), DeviceActions {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Wifi.manager = getSystemService(ConnectivityManager::class.java)!!
+        startForegroundService(Intent(this, BridgeService::class.java))
         val weft = runtime
         setContent { App(weft, this) }
     }

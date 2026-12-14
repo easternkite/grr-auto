@@ -65,3 +65,7 @@ rejoin the board Wi-Fi, then retry. The specific causes are in the logcat, not i
   switches to `●  체험 모드`; nothing else in the app changes appearance.
 - **No retry loop.** The screen does not poll. A failed read stays failed until the user presses the
   button, so a phone parked away from the car does not drain itself.
+
+Since 0.3.0 the connect screen also polls while `awaitingReboot` is set (after
+`동글 재부팅`): the board returning reloads the app automatically and re-applies
+a wiped overlay. A plain disconnected screen still does not poll.

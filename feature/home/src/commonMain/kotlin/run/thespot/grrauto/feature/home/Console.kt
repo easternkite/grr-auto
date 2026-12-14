@@ -1,6 +1,7 @@
 package run.thespot.grrauto.feature.home
 
 import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 import run.thespot.grrauto.core.network.*
 
@@ -21,6 +22,15 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
     var tab by mutableStateOf(0)
     var confirm by mutableStateOf("")
     var filter by mutableStateOf("")
+    /** Real link state from polling, not just "a snapshot was loaded once". */
+    var online by mutableStateOf(false)
+    var pollFailures by mutableStateOf(0)
+    /** null = not tried, true = firmware accepted /time, false = no time endpoint. */
+    var timeSynced by mutableStateOf<Boolean?>(null)
+    var awaitingReboot by mutableStateOf(false)
+    private var rememberedOverlay: JsonObject? = null
+    private var rememberedOverlayEnabled = true
+    private var repairNote = ""
     val edits get() = JsonObject(config.filter { original?.config?.get(it.key) != it.value })
     val dirty get() = original != null && (edits.isNotEmpty() || style != original?.overlay)
     fun set(key: String, value: JsonElement) { config = JsonObject(config + (key to value)) }
@@ -32,7 +42,84 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
         demo = simulation
         message = ""
         logs = ""
+        online = data != null
+        if (data != null) {
+            pollFailures = 0
+            if (data.overlayExists) {
+                rememberedOverlay = data.overlay
+                rememberedOverlayEnabled = data.overlayEnabled
+            }
+        }
         if (data == null) tab = 0
+    }
+
+    /**
+     * Load with bounded retry/backoff for transient transport failures, then repair
+     * state that a reboot destroys: a /dev/shm overlay file that no longer exists is
+     * re-applied from the last body this app saw, and the phone clock is offered to
+     * the board (best effort; v1.3.0 firmware has no time endpoint yet).
+     */
+    private suspend fun loadFresh(): Snapshot {
+        var last: Exception? = null
+        for (attempt in 0..2) {
+            try {
+                var data = client.load()
+                val remembered = rememberedOverlay
+                if (!data.overlayExists && remembered != null) {
+                    client.applyOverlay(remembered, rememberedOverlayEnabled)
+                    data = client.load()
+                    repairNote = "재부팅으로 사라진 오버레이를 다시 적용했습니다. Android Auto를 다시 연결하세요."
+                }
+                if (timeSynced != true) timeSynced = client.syncTime()
+                awaitingReboot = false
+                return data
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) {
+                last = e
+                val transient = e is DongleUnreachable || e is NoDongleWifi ||
+                    (e is DongleHttp && e.status >= 500)
+                if (!transient || attempt == 2) throw e
+                delay(500L shl attempt)
+            }
+        }
+        throw last ?: IllegalStateException("load failed")
+    }
+
+    /** One status-poll tick. Never overwrites the draft; only link state changes. */
+    suspend fun poll() {
+        if (demo || busy) return
+        if (original == null) {
+            if (!awaitingReboot) return
+            try { receive(loadFresh()); message = repairNote; repairNote = "" } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                pollFailures++
+            }
+            return
+        }
+        try {
+            client.ping()
+            online = true
+            pollFailures = 0
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) {
+            pollFailures++
+            if (pollFailures >= 2) online = false
+        }
+    }
+
+    fun describe(e: Exception, action: String): String = when {
+        e is Changed -> "동글 설정이 바뀌었습니다. 다시 불러오세요."
+        e is NoDongleWifi -> "동글 Wi-Fi에 연결돼 있지 않습니다. Wi-Fi 설정에서 동글 네트워크를 선택하세요."
+        e is IncompatibleFirmware ->
+            "지원하지 않는 동글 펌웨어입니다 (${e.board} ${e.firmware}). aa-proxy-rs 1.3.0이 필요합니다."
+        e is DongleHttp -> "동글이 오류를 반환했습니다 (HTTP ${e.status}). 잠시 후 다시 시도하세요."
+        e is DongleUnreachable && action == "save" ->
+            "동글 응답이 없습니다. 일부 설정이 저장됐을 수 있으니 다시 불러와 확인하세요."
+        e is DongleUnreachable ->
+            "동글이 응답하지 않습니다. 전원과 Wi-Fi 연결을 확인하세요. 재부팅 중이면 잠시 기다리세요."
+        action == "save" -> "일부 설정이 저장됐을 수 있습니다. 다시 불러와 확인하세요."
+        action == "logs" -> "로그를 읽지 못했습니다. 연결과 로그 경로를 확인하세요."
+        else -> "GRR-AA Wi-Fi와 동글 전원을 확인한 뒤 다시 시도하세요."
     }
     val port get() = config.str("media_dump_base_port").toIntOrNull()?.takeIf { it > 0 }
     fun setPreview(enabled: Boolean) {
@@ -72,32 +159,38 @@ internal class Console(val client: WeftNetworkClient = WeftNetworkClient()) {
                 return
             }
             when (action) {
-                "exit" -> receive(null)
-                "reload" -> receive(client.load())
+                "exit" -> { awaitingReboot = false; receive(null) }
+                "reload" -> { receive(loadFresh()); message = repairNote; repairNote = "" }
                 "save" -> {
                     validation()?.let { message = it; return }
                     val before = original ?: return
                     val changeWifi = edits.keys.any { it in listOf("media_dump_base_port","mitm","band","channel","ssid","wpa_passphrase","country_code","external_antenna") }
                     client.save(before, edits, style.takeIf { it != before.overlay })
-                    receive(client.load())
-                    message = if (changeWifi) "저장 완료 · 기기 탭에서 재부팅한 뒤 다시 연결하세요." else "저장 완료 · Android Auto를 다시 연결하세요."
+                    if (style != before.overlay) {
+                        rememberedOverlay = style
+                        rememberedOverlayEnabled = config.str("overlay_enabled") == "true"
+                    }
+                    receive(loadFresh())
+                    message = (if (changeWifi) "저장 완료 · 기기 탭에서 재부팅한 뒤 다시 연결하세요." else "저장 완료 · Android Auto를 다시 연결하세요.") +
+                        if (repairNote.isNotBlank()) " " + repairNote else ""
+                    repairNote = ""
                 }
                 "logs" -> logs = client.logs()
                 "reboot" -> {
+                    rememberedOverlay = original?.overlay ?: rememberedOverlay
+                    rememberedOverlayEnabled = original?.overlayEnabled ?: rememberedOverlayEnabled
                     client.reboot()
                     receive(null)
-                    message = "재부팅을 요청했습니다. Wi-Fi가 다시 나타나면 연결하세요."
+                    awaitingReboot = true
+                    timeSynced = null
+                    message = "재부팅을 요청했습니다. 동글이 돌아오면 자동으로 다시 연결합니다."
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            message = when {
-                e is Changed -> "동글 설정이 바뀌었습니다. 다시 불러오세요."
-                action == "save" -> "일부 설정이 저장됐을 수 있습니다. 다시 불러와 확인하세요."
-                action == "logs" -> "로그를 읽지 못했습니다. 연결과 로그 경로를 확인하세요."
-                else -> "GRR-AA Wi-Fi와 동글 전원을 확인한 뒤 다시 시도하세요."
-            }
+            message = describe(e, action)
+            if (e is DongleUnreachable || e is NoDongleWifi) online = false
         } finally { busy = false }
     }
 }

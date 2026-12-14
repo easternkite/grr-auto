@@ -44,6 +44,9 @@ class HomeNavEntry : WeftNavEntry {
         scope.entry<HomeRoute> {
             val state = remember { Console() }
             LaunchedEffect(state) { state.run("reload") }
+            LaunchedEffect(state) {
+                while (true) { delay(5000); state.poll() }
+            }
             HomeScreen(state)
         }
     }
@@ -158,7 +161,7 @@ private fun Header(s: Console) {
             drawCircle(Color(0xff17459b),3.dp.toPx())
         }
         Column(Modifier.padding(20.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            WeftText(when { s.demo -> "●  체험 모드"; data == null -> "○  연결 대기"; else -> "●  동글 응답 확인" },role = WeftTextRole.Label,color = mint)
+            WeftText(when { s.demo -> "●  체험 모드"; data == null -> if (s.awaitingReboot) "◌  동글 재부팅 대기" else "○  연결 대기"; s.online -> "●  동글 응답 확인"; else -> "◌  동글 응답 없음 · 마지막 설정 표시 중" },role = WeftTextRole.Label,color = mint)
             WeftText(data?.config?.str("ssid") ?: "GRR-AA",Modifier.fillMaxWidth(.62f),WeftTextRole.Headline,Color.White,maxLines=2)
             WeftText(if (data == null) "Radxa ZERO 3W\n10.0.0.1" else data.version.str("model")+"   ·   v"+data.version.str("version")+"\n"+data.config.str("band")+" GHz    /    CH "+data.config.str("channel"),
                 role=WeftTextRole.Label,color=Color(0xffdfeaff))
@@ -187,6 +190,11 @@ private fun Device(s: Console) {
     Toggle(s,"external_antenna","외장 안테나","실제 안테나를 장착한 경우에만 사용")
     Toggle(s,"enable_ssh","SSH","점검 후에는 꺼 두세요.")
     WeftText("네트워크 설정을 저장한 뒤 재부팅하세요.",role=WeftTextRole.Caption)
+    WeftText(when (s.timeSynced) {
+        true -> "동글 시간 동기화됨"
+        false -> "동글 시간 동기화 미지원 · 펌웨어에 시간 설정이 없어 재부팅 후 시계가 초기화될 수 있습니다."
+        null -> "동글 시간 동기화 확인 중"
+    },role=WeftTextRole.Caption)
 }
 
 @Composable

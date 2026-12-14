@@ -22,7 +22,7 @@ internal actual fun wifiClient(): HttpClient {
     val wifi = manager.allNetworks.firstOrNull { network ->
         manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
             manager.getLinkProperties(network)?.linkAddresses?.any { it.address.hostAddress?.startsWith("10.0.0.") == true } == true
-    } ?: error("No dongle Wi-Fi")
+    } ?: throw NoDongleWifi()
     return HttpClient(OkHttp) {
         followRedirects = false
         expectSuccess = true
@@ -76,3 +76,5 @@ internal fun readTar(stream: java.io.InputStream, file: String): String {
     return last.ifBlank { "표시할 로그가 없습니다." }
 }
 internal actual fun firmware(http: HttpClient, base: String) = de.jensklingenberg.ktorfit.Ktorfit.Builder().baseUrl(base).httpClient(http).build().createFirmwareApi()
+
+internal actual fun epochMs(): Long = System.currentTimeMillis()

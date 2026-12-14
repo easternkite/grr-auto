@@ -12,7 +12,7 @@ class ProtocolTest {
     @Test fun readEditVerifyAndDetectConflict() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var config = """{"ssid":"TEST","channel":36,"overlay_enabled":true,"extra":42}"""
-        var overlay = """{"overlay":{"text":"A"}}"""
+        var overlay = """{"enabled":true,"exists":false,"text_path":"/dev/shm/overlay.json","reconnect_required_for_enable_change":true,"overlay":{"text":"A"}}"""
         val writes = mutableListOf<String>()
         server.createContext("/") { request ->
             val path = request.requestURI.path
@@ -37,6 +37,13 @@ class ProtocolTest {
         try {
             val client = WeftNetworkClient("http://127.0.0.1:${server.address.port}/") { HttpClient(OkHttp) }
             val initial = client.load()
+            assertFalse(initial.overlayExists)
+            assertTrue(initial.overlayEnabled)
+            assertTrue(initial.overlayReconnectRequired)
+            assertEquals("/dev/shm/overlay.json", initial.overlayPath)
+            assertEquals("1.3.0", client.ping().str("version"))
+            assertTrue(client.syncTime())
+            client.applyOverlay(buildJsonObject { put("text","A") }, true)
             val diff = buildJsonObject { put("channel",44) }
             client.save(initial,diff,buildJsonObject { put("text","B") })
             val after = client.load()
@@ -45,7 +52,7 @@ class ProtocolTest {
             assertEquals("B",after.overlay.str("text"))
             assertFailsWith<Changed> { client.save(initial,diff,null) }
             client.reboot()
-            assertEquals(listOf("POST /config","PUT /overlay","POST /reboot"), writes)
+            assertEquals(listOf("POST /time","PUT /overlay","POST /config","PUT /overlay","POST /reboot"), writes)
         } finally { server.stop(0) }
     }
 

@@ -162,3 +162,15 @@ immediately drops to the connect screen and tells the user to rejoin the Wi-Fi.
   listeners except by turning the setting off, saving, and rebooting.
 - Nothing in this contract is encrypted, so no secret may be *added* to it. If the app ever needs a
   credential, that is a firmware change (TLS or an auth token), not an app-side field.
+
+## Known gaps against v1.3.0 (0.3.0)
+
+- **No time endpoint.** The board has no RTC and its AP has no internet, so it
+  boots at 1970; certificate validation for MITM can then fail and the firmware
+  falls back to passthrough. The app posts the phone epoch to `POST /time` and
+  reports unsupported when refused. Firmware fix: accept `/time`, or ship
+  fake-hwclock so the clock at least survives reboot approximately.
+- **Reverse bridge ports.** The firmware dials the phone on 9999 (HTTP), 9998
+  (WS), 9997 (SWUPDATE). The app now listens (foreground service); only the
+  9999 identity response is implemented, the rest is accept-and-log until the
+  protocol is documented.

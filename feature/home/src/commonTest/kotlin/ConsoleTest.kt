@@ -2,6 +2,7 @@ package run.thespot.grrauto.feature.home
 
 import kotlin.test.*
 import kotlinx.serialization.json.JsonPrimitive
+import run.thespot.grrauto.core.network.*
 
 class ConsoleTest {
     @Test fun editsAreMinimalAndReversible() {
@@ -44,5 +45,13 @@ class ConsoleTest {
         assertNull(state.port)
         state.setPreview(true)
         assertEquals(22000,state.port)
+    }
+
+    @Test fun errorsAreSpecific() {
+        val s = Console()
+        assertTrue(s.describe(NoDongleWifi(), "reload").contains("Wi-Fi"))
+        assertTrue(s.describe(IncompatibleFirmware("radxa03w", "1.2.0"), "reload").contains("1.2.0"))
+        assertTrue(s.describe(DongleHttp(500, "/config"), "reload").contains("500"))
+        assertTrue(s.describe(DongleUnreachable(null), "reload").contains("응답하지 않습니다"))
     }
 }

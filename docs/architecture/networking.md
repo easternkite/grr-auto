@@ -158,3 +158,17 @@ Guard rails that must not be removed:
 - **A retry, a second host, or a cached config** is an architecture decision, not a tweak: record it
   in [architecture/README.md](README.md) first, because the "read → check → write → verify" shape and
   the "board is the only source of truth" rule are what every screen relies on.
+
+## Polling, repair, and typed errors (0.3.0)
+
+`ping()` is the version gate alone; `Console.poll()` runs it every 5 s and flips
+`online` after two failures, without touching the draft. After a reboot request
+the poll loop reloads by itself when the board answers again. `load()` keeps the
+whole overlay envelope; when `exists` is false and the app remembers a previous
+overlay body, `applyOverlay()` re-writes and verifies it (the `/dev/shm` file
+does not survive reboot). Loads retry transient failures (`DongleUnreachable`,
+`NoDongleWifi`, HTTP 5xx) with 0.5 s/1 s backoff; writes never auto-retry.
+Errors are typed — `NoDongleWifi`, `IncompatibleFirmware`, `DongleHttp`,
+`DongleUnreachable` — and `Console.describe` maps each to its own message.
+`syncTime()` posts the phone epoch to `/time` best-effort; v1.3.0 firmware has
+no such endpoint, so it reports unsupported until the firmware grows one.
